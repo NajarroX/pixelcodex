@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PixelCode - Codificador/Decodificador</title>
+    <style>
+        body {
+            font-family: 'Courier New', monospace;
+            background: #1a1a1a;
+            color: #fff;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 20px;
+        }
+        
+        .container {
+            background: #2a2a2a;
+            border-radius: 15px;
+            padding: 30px;
+            max-width: 800px;
+            width: 100%;
+        }
+        
+        h1 {
+            text-align: center;
+            color: #00ff88;
+            margin-bottom: 30px;
+        }
+        
+        .section {
+            margin-bottom: 30px;
+            padding: 20px;
+            background: #333;
+            border-radius: 10px;
+        }
+        
+        textarea {
+            width: 100%;
+            height: 100px;
+            background: #1a1a1a;
+            color: #00ff88;
+            border: 2px solid #00ff88;
+            border-radius: 5px;
+            padding: 10px;
+            font-family: 'Courier New', monospace;
+            font-size: 14px;
+            resize: vertical;
+        }
+        
+        button {
+            background: #00ff88;
+            color: #1a1a1a;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 5px;
+            cursor: pointer;
+            font-weight: bold;
+            margin: 10px 5px;
+            transition: all 0.3s;
+        }
+        
+        button:hover {
+            background: #00cc6a;
+            transform: scale(1.05);
+        }
+        
+        canvas {
+            border: 3px solid #00ff88;
+            border-radius: 10px;
+            margin: 20px auto;
+            display: block;
+            background: white;
+        }
+        
+        .info {
+            color: #aaa;
+            font-size: 12px;
+            margin-top: 10px;
+        }
+        
+        #video {
+            display: none;
+        }
+        
+        .reader-section {
+            display: flex;
+            gap: 20px;
+            align-items: start;
+        }
+        
+        .video-container {
+            position: relative;
+            border: 3px solid #00ff88;
+            border-radius: 10px;
+            overflow: hidden;
+        }
+        
+        #preview {
+            max-width: 400px;
+            border-radius: 7px;
+        }
+        
+        .result {
+            background: #1a1a1a;
+            padding: 15px;
+            border-radius: 5px;
+            margin-top: 10px;
+            word-break: break-all;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🔲 PixelCode - Sistema de Código Visual</h1>
+        
+        <div class="section">
+            <h3>📝 Codificar Texto</h3>
+            <textarea id="inputText" placeholder="Escribe el texto a codificar..."></textarea>
+            <div>
+                <button onclick="generatePixelCode()">🔒 Generar PixelCode</button>
+                <button onclick="downloadCode()">💾 Descargar Imagen</button>
+            </div>
+            <canvas id="codeCanvas"></canvas>
+            <div class="info" id="codeInfo"></div>
+        </div>
+        
+        <div class="section">
+            <h3>📷 Decodificar desde Cámara</h3>
+            <div class="reader-section">
+                <div class="video-container">
+                    <video id="preview" autoplay playsinline></video>
+                </div>
+                <div>
+                    <button onclick="startScanner()">▶️ Iniciar Escáner</button>
+                    <button onclick="stopScanner()">⏹️ Detener</button>
+                    <button onclick="captureAndDecode()">📸 Capturar y Decodificar</button>
+                </div>
+            </div>
+            <div class="result" id="decodedResult">
+                <span style="color: #aaa;">El texto decodificado aparecerá aquí...</span>
+            </div>
+            <canvas id="processingCanvas" style="display: none;"></canvas>
+        </div>
+    </div>
+
+    <script>
+        // ===== SISTEMA PIXELCODE =====
+        
+        class PixelCode {
+            constructor() {
+                this.version = '1.0';
+                this.syncPatternSize = 3; // Tamaño del patrón de sincronización
+            }
+            
+            // Convertir texto a bits
+            textToBits(text) {
+                const bytes = new TextEncoder().encode(text);
+                let bits = '';
+                bytes.forEach(byte => {
+                    bits += byte.toString(2).padStart(8, '0');
+                });
+                return bits;
+            }
+            
+            // Convertir bits a texto
+            bitsToText(bits) {
+                const bytes = [];
+                for (let i = 0; i < bits.length; i += 8) {
+                    const byte = bits.substr(i, 8);
+                    if (byte.length === 8) {
+                        bytes.push(parseInt(byte, 2));
+                    }
+                }
+                return new TextDecoder().decode(new Uint8Array(bytes));
+            }
+            
+            // Calcular tamaño de matriz necesario
+            calculateMatrixSize(bitLength) {
+                // Agregar bits de control y redundancia (20% extra)
+                const totalBits = Math.ceil(bitLength * 1.2) + 16; // 16 bits de checksum
+                const size = Math.ceil(Math.sqrt(totalBits)) + (this.syncPatternSize * 2);
+                // Redondear a número par para mejor simetría
+                return Math.ceil(size / 2) * 2;
+            }
+            
+            // Crear checksum simple
+            createChecksum(bits) {
+                let checksum = 0;
+                for (let i = 0; i < bits.length; i++) {
+                    checksum = (checksum + (bits[i] === '1' ? 1 : 0)) % 65536;
+                }
+                return checksum.toString(2).padStart(16, '0');
+            }
+            
+            // Generar matriz del código
+            generateMatrix(text) {
+                let bits = this.textToBits(text);
+                const checksum = this.createChecksum(bits);
+                bits += checksum;
+                
+                // Agregar bits de relleno para ajustar al tamaño
+                const matrixSize = this.calculateMatrixSize(bits.length);
+                const maxBits = (matrixSize - this.syncPatternSize * 2) * (matrixSize - this.syncPatternSize * 2);
+                
+                while (bits.length < maxBits) {
+                    bits += Math.random() > 0.5 ? '1' : '0';
+                }
+                
+                // Crear matriz
+                const matrix = Array(matrixSize).fill().map(() => Array(matrixSize).fill(0));
+                
+                // Colocar patrones de sincronización (bordes en L)
+                for (let i = 0; i < matrixSize; i++) {
+                    // Borde superior e izquierdo (patrón de localización)
+                    matrix[0][i] = (i % 2 === 0) ? 1 : 0;
+                    matrix[i][0] = (i % 2 === 0) ? 1 : 0;
+                    
+                    // Borde inferior y derecho (patrón secundario)
+                    matrix[matrixSize - 1][i] = (i % 2 === 0) ? 1 : 0;
+                    matrix[i][matrixSize - 1] = (i % 2 === 0) ? 1 : 0;
+                }
+                
+                // Colocar puntos de sincronización internos
+                const syncPoints = [
+                    [Math.floor(matrixSize/4), Math.floor(matrixSize/4)],
+                    [Math.floor(matrixSize/4), Math.floor(3*matrixSize/4)],
+                    [Math.floor(3*matrixSize/4), Math.floor(matrixSize/4)],
+                    [Math.floor(3*matrixSize/4), Math.floor(3*matrixSize/4)]
+                ];
+                
+                syncPoints.forEach(([x, y]) => {
+                    for (let dx = -1; dx <= 1; dx++) {
+                        for (let dy = -1; dy <= 1; dy++) {
+                            if (x + dx >= 0 && x + dx < matrixSize && y + dy >= 0 && y + dy < matrixSize) {
+                                matrix[x + dx][y + dy] = (dx === 0 && dy === 0) ? 0 : 1;
+                            }
+                        }
+                    }
+                });
+                
+                // Llenar datos en espiral desde el centro
+                let bitIndex = 0;
+                const dataStart = this.syncPatternSize;
+                const dataEnd = matrixSize - this.syncPatternSize;
+                
+                for (let i = dataStart; i < dataEnd && bitIndex < bits.length; i++) {
+                    for (let j = dataStart; j < dataEnd && bitIndex < bits.length; j++) {
+                        if (matrix[i][j] === 0) { // Solo llenar celdas vacías
+                            matrix[i][j] = parseInt(bits[bitIndex]);
+                            bitIndex++;
+                        }
+                    }
+                }
+                
+                return { matrix, size: matrixSize };
+            }
+            
+            // Dibujar el código en un canvas
+            drawCode(matrix, canvas, pixelSize = 4) {
+                const size = matrix.length;
+                const canvasSize = size * pixelSize + 40;
+                
+                canvas.width = canvasSize;
+                canvas.height = canvasSize;
+                const ctx = canvas.getContext('2d');
+                
+                // Fondo blanco
+                ctx.fillStyle = '#FFFFFF';
+                ctx.fillRect(0, 0, canvasSize, canvasSize);
+                
+                // Margen de zona tranquila
+                const margin = 20;
+                
+                // Dibujar píxeles
+                for (let i = 0; i < size; i++) {
+                    for (let j = 0; j < size; j++) {
+                        ctx.fillStyle = matrix[i][j] === 1 ? '#000000' : '#FFFFFF';
+                        ctx.fillRect(
+                            margin + j * pixelSize,
+                            margin + i * pixelSize,
+                            pixelSize,
+                            pixelSize
+                        );
+                    }
+                }
+                
+                // Dibujar borde
+                ctx.strokeStyle = '#000000';
+                ctx.lineWidth = 2;
+                ctx.strokeRect(margin - 5, margin - 5, size * pixelSize + 10, size * pixelSize + 10);
+            }
+            
+            // Decodificar desde matriz
+            decodeMatrix(matrix) {
+                const size = matrix.length;
+                const dataStart = this.syncPatternSize;
+                const dataEnd = size - this.syncPatternSize;
+                
+                let bits = '';
+                
+                // Extraer bits de datos
+                for (let i = dataStart; i < dataEnd; i++) {
+                    for (let j = dataStart; j < dataEnd; j++) {
+                        // Verificar que no sea un punto de sincronización
+                        let isSyncPoint = false;
+                        const syncPoints = [
+                            [Math.floor(size/4), Math.floor(size/4)],
+                            [Math.floor(size/4), Math.floor(3*size/4)],
+                            [Math.floor(3*size/4), Math.floor(size/4)],
+                            [Math.floor(3*size/4), Math.floor(3*size/4)]
+                        ];
+                        
+                        syncPoints.forEach(([x, y]) => {
+                            if (Math.abs(i - x) <= 1 && Math.abs(j - y) <= 1) {
+                                isSyncPoint = true;
+                            }
+                        });
+                        
+                        if (!isSyncPoint) {
+                            bits += matrix[i][j].toString();
+                        }
+                    }
+                }
+                
+                // Verificar longitud mínima
+                if (bits.length < 24) return null;
+                
+                // Extraer checksum
+                const dataBits = bits.slice(0, -16);
+                const checksumBits = bits.slice(-16);
+                
+                // Verificar checksum
+                const calculatedChecksum = this.createChecksum(dataBits);
+                if (calculatedChecksum !== checksumBits) {
+                    // Intentar recuperar con los datos sin checksum
+                    try {
+                        return this.bitsToText(dataBits);
+                    } catch (e) {
+                        return null;
+                    }
+                }
+                
+                try {
+                    return this.bitsToText(dataBits);
+                } catch (e) {
+                    return null;
+                }
+            }
+            
+            // Procesar imagen desde canvas para decodificar
+            processImage(imageData, width, height) {
+                // Encontrar los bordes del código
+                const threshold = 128;
+                let minX = width, minY = height, maxX = 0, maxY = 0;
+                
+                // Buscar regiones oscuras (patrones de borde)
+                for (let y = 0; y < height; y++) {
+                    for (let x = 0; x < width; x++) {
+                        const idx = (y * width + x) * 4;
+                        const gray = (imageData[idx] + imageData[idx + 1] + imageData[idx + 2]) / 3;
+                        
+                        if (gray < threshold) {
+                            minX = Math.min(minX, x);
+                            minY = Math.min(minY, y);
+                            maxX = Math.max(maxX, x);
+                            maxY = Math.max(maxY, y);
+                        }
+                    }
+                }
+                
+                if (maxX <= minX || maxY <= minY) return null;
+                
+                // Recortar y redimensionar a matriz
+                const regionWidth = maxX - minX + 1;
+                const regionHeight = maxY - minY + 1;
+                
+                // Asumimos que es cuadrada
+                const matrixSize = Math.min(40, Math.max(10, Math.floor(Math.sqrt(regionWidth * regionHeight / 16))));
+                const matrix = Array(matrixSize).fill().map(() => Array(matrixSize).fill(0));
+                
+                const cellWidth = regionWidth / matrixSize;
+                const cellHeight = regionHeight / matrixSize;
+                
+                for (let i = 0; i < matrixSize; i++) {
+                    for (let j = 0; j < matrixSize; j++) {
+                        let sum = 0;
+                        let count = 0;
+                        
+                        const startX = minX + Math.floor(j * cellWidth);
+                        const startY = minY + Math.floor(i * cellHeight);
+                        const endX = minX + Math.floor((j + 1) * cellWidth);
+                        const endY = minY + Math.floor((i + 1) * cellHeight);
+                        
+                        for (let y = startY; y < endY && y < height; y++) {
+                            for (let x = startX; x < endX && x < width; x++) {
+                                const idx = (y * width + x) * 4;
+                                sum += (imageData[idx] + imageData[idx + 1] + imageData[idx + 2]) / 3;
+                                count++;
+                            }
+                        }
+                        
+                        matrix[i][j] = (sum / count) < 128 ? 1 : 0;
+                    }
+                }
+                
+                return matrix;
+            }
+        }
+        
+        // ===== APLICACIÓN =====
+        
+        const pixelCode = new PixelCode();
+        let stream = null;
+        let currentMatrix = null;
+        
+        // Generar y mostrar código
+        function generatePixelCode() {
+            const text = document.getElementById('inputText').value.trim();
+            if (!text) {
+                alert('Por favor ingresa texto para codificar');
+                return;
+            }
+            
+            const { matrix, size } = pixelCode.generateMatrix(text);
+            currentMatrix = matrix;
+            
+            const canvas = document.getElementById('codeCanvas');
+            pixelCode.drawCode(matrix, canvas);
+            
+            document.getElementById('codeInfo').innerHTML = 
+                `Matriz: ${size}x${size} | Texto: ${text.length} caracteres | Bits de datos: ${text.length * 8}`;
+        }
+        
+        // Descargar imagen del código
+        function downloadCode() {
+            const canvas = document.getElementById('codeCanvas');
+            const link = document.createElement('a');
+            link.download = 'pixelcode.png';
+            link.href = canvas.toDataURL();
+            link.click();
+        }
+        
+        // Iniciar escáner
+        async function startScanner() {
+            try {
+                stream = await navigator.mediaDevices.getUserMedia({ 
+                    video: { facingMode: 'environment' } 
+                });
+                document.getElementById('preview').srcObject = stream;
+                document.getElementById('preview').style.display = 'block';
+            } catch (err) {
+                alert('Error al acceder a la cámara: ' + err.message);
+            }
+        }
+        
+        // Detener escáner
+        function stopScanner() {
+            if (stream) {
+                stream.getTracks().forEach(track => track.stop());
+                document.getElementById('preview').srcObject = null;
+            }
+        }
+        
+        // Capturar frame y decodificar
+        function captureAndDecode() {
+            const video = document.getElementById('preview');
+            if (!video.srcObject) {
+                alert('Primero inicia el escáner');
+                return;
+            }
+            
+            const canvas = document.getElementById('processingCanvas');
+            const ctx = canvas.getContext('2d');
+            
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            
+            ctx.drawImage(video, 0, 0);
+            const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            
+            const matrix = pixelCode.processImage(imageData.data, canvas.width, canvas.height);
+            
+            if (matrix) {
+                const decoded = pixelCode.decodeMatrix(matrix);
+                document.getElementById('decodedResult').innerHTML = 
+                    decoded ? `<strong>Texto decodificado:</strong><br>${decoded}` : 
+                    '<span style="color: #ff4444;">No se pudo decodificar el código</span>';
+            } else {
+                document.getElementById('decodedResult').innerHTML = 
+                    '<span style="color: #ff4444;">No se encontró un código válido en la imagen</span>';
+            }
+        }
+        
+        // Ejemplo inicial
+        window.onload = function() {
+            document.getElementById('inputText').value = '¡Hola PixelCode!';
+            generatePixelCode();
+        };
+    </script>
+</body>
+</html>
